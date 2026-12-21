@@ -231,16 +231,30 @@ check_health() {
 
 build_podman_app() {
     local cache_mode="${1:-cached}"
+    local s4pred_cache_dir="${DEPLOY_DIR}/.cache"
+    local s4pred_archive="${s4pred_cache_dir}/s4pred-weights.tar.gz"
+    mkdir -p "${s4pred_cache_dir}"
+    if [[ ! -s "${s4pred_archive}" ]]; then
+        for seed_img in localhost/deepnec-web:2.1 localhost/minpred-web:1.0; do
+            if podman image exists "${seed_img}"; then
+                printf 'Seeding S4PRED weights cache from existing image %s...\n' "${seed_img}"
+                podman run --rm --entrypoint tar "${seed_img}" -czf - -C /opt/s4pred weights >"${s4pred_archive}.tmp" \
+                    && mv -f "${s4pred_archive}.tmp" "${s4pred_archive}" || true
+                [[ -s "${s4pred_archive}" ]] && break
+            fi
+        done
+        rm -f "${s4pred_archive}.tmp"
+    fi
     local build_args=(
         build
         --jobs=1
-        --pull
+        --volume "${s4pred_cache_dir}:/tmp/s4pred-cache:ro,z"
         --build-arg "NEXT_PUBLIC_BASE_PATH=$(current_value NEXT_PUBLIC_BASE_PATH)"
         --build-arg "NEXT_PUBLIC_TURNSTILE_SITE_KEY=$(current_value TURNSTILE_SITE_KEY)"
         --tag deepnec-web:2.1
     )
     if [[ "${cache_mode}" == no-cache ]]; then
-        build_args+=(--no-cache)
+        build_args+=(--pull --no-cache)
     fi
     build_args+=(.)
     printf 'Building the DeepNEC application with one Podman stage at a time...\n'
@@ -265,8 +279,15 @@ run_existing_deployment() {
                 printf 'Update mode requires a Git checkout.\n' >&2
                 exit 1
             fi
+            local before_pull after_pull
+            before_pull="$(git -C "${SCRIPT_DIR}" rev-parse HEAD)"
             printf 'Updating the repository with a fast-forward-only pull...\n'
             git -C "${SCRIPT_DIR}" pull --ff-only
+            after_pull="$(git -C "${SCRIPT_DIR}" rev-parse HEAD)"
+            if [[ "${before_pull}" != "${after_pull}" && "${DEEPNEC_START_REEXEC:-0}" != 1 ]]; then
+                export DEEPNEC_START_REEXEC=1
+                exec "${SCRIPT_DIR}/start.sh" --update
+            fi
             "${ENGINE}" compose --env-file deploy/docker.env "${COMPOSE_FILES[@]}" config >/dev/null
             if [[ "${ENGINE}" == podman ]]; then
                 build_podman_app

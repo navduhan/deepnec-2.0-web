@@ -2,7 +2,10 @@
 node_modules/
 npm-debug.log*
 .next/
+.next-dev/
+*.tsbuildinfo
 /deploy/data/
+/deploy/.cache/
 /public/download/
 
 # React Build output

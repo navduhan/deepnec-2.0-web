@@ -6,6 +6,7 @@ frontend
 backend
 s4pred
 deploy/data
+deploy/.cache
 public/download
 .env*
 npm-debug.log*
